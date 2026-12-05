@@ -11,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.edit
 
 class NfcHandlerActivity : ComponentActivity() {
 
@@ -43,11 +44,43 @@ class NfcHandlerActivity : ComponentActivity() {
                 }
 
                 Log.d("NfcHandlerActivity", "Valid TapBlok NFC tag detected.")
-                handleValidTag()
+                NfcTagAction.fromPayload(this, String(record.payload, Charsets.UTF_8))
+                    ?.let(::handleTagAction)
             }
         }
         // Finish the activity immediately since it has no UI
         finish()
+    }
+
+    private fun handleTagAction(action: NfcTagAction) {
+        when (action) {
+            NfcTagAction.TOGGLE -> handleValidTag()
+            NfcTagAction.STOP -> {
+                stopSession()
+                returnToBlockedApp()
+            }
+            else -> {
+                if (!AppMonitoringService.isRunning) {
+                    Toast.makeText(this, "Monitoring is already off.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                val minutes = action.pauseMinutes
+                AppSettings.prefs(this).edit {
+                    putLong(
+                        AppMonitoringService.KEY_NFC_PAUSE_UNTIL,
+                        System.currentTimeMillis() + minutes * 60_000L
+                    )
+                }
+                Toast.makeText(this, "Blocking paused for $minutes minutes.", Toast.LENGTH_SHORT).show()
+                returnToBlockedApp()
+            }
+        }
+    }
+
+    private fun returnToBlockedApp() {
+        if (AppForeground.isBlockingVisible()) {
+            AppForeground.blockedPackage?.let(::launchBlockedApp)
+        }
     }
 
     private fun handleValidTag() {
@@ -87,7 +120,10 @@ class NfcHandlerActivity : ComponentActivity() {
         }
         startService(unlockIntent)
         Toast.makeText(this, "Unlocked for $minutes minute${if (minutes != 1) "s" else ""}.", Toast.LENGTH_SHORT).show()
-        // Bring the unblocked app forward; the block screen closes itself once hidden
+        launchBlockedApp(blockedPackage)
+    }
+
+    private fun launchBlockedApp(blockedPackage: String) {
         packageManager.getLaunchIntentForPackage(blockedPackage)?.let { launch ->
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(launch)

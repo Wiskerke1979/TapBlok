@@ -39,6 +39,7 @@ class AppMonitoringService : Service() {
     companion object {
         const val NOTIFICATION_ID = 1
         const val CHANNEL_ID = "app_monitoring_channel"
+        const val KEY_NFC_PAUSE_UNTIL = "nfc_pause_until"
         const val ACTION_START_BREAK = "com.cj.tapblok.ACTION_START_BREAK"
         const val ACTION_UNLOCK_APP = "com.cj.tapblok.ACTION_UNLOCK_APP"
         const val EXTRA_UNLOCK_PACKAGE = "com.cj.tapblok.extra.UNLOCK_PACKAGE"
@@ -116,7 +117,8 @@ class AppMonitoringService : Service() {
                     break
                 }
 
-                if (!isBreakActive) {
+                val nfcPauseUntil = prefs.getLong(KEY_NFC_PAUSE_UNTIL, 0L)
+                if (!isBreakActive && nfcPauseUntil <= System.currentTimeMillis()) {
                     val foregroundApp = getForegroundApp()
                     if (BuildConfig.DEBUG) Log.d("AppMonitoringService", "Current App: $foregroundApp")
 
@@ -171,7 +173,10 @@ class AppMonitoringService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         isRunning = false
-        prefs.edit { putBoolean("monitoring_active", false) }
+        prefs.edit {
+            putBoolean("monitoring_active", false)
+            remove(KEY_NFC_PAUSE_UNTIL)
+        }
         serviceScope.cancel()
         breakTimer?.cancel()
         Log.d("AppMonitoringService", "Service has been destroyed.")

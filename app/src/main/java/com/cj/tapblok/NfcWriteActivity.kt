@@ -1,12 +1,15 @@
 package com.cj.tapblok
 
+import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.Intent
+import android.nfc.FormatException
 import android.nfc.NdefMessage
 import android.nfc.NdefRecord
 import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.tech.Ndef
+import android.nfc.tech.NdefFormatable
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
@@ -44,6 +47,7 @@ class NfcWriteActivity : ComponentActivity() {
 
     private var nfcAdapter: NfcAdapter? = null
     private var ndefMessage: NdefMessage? = null
+    private var selectedAction: NfcTagAction? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,7 +59,24 @@ class NfcWriteActivity : ComponentActivity() {
             return
         }
 
-        ndefMessage = createNdefMessage("work")
+        val savedAction = savedInstanceState?.getString("nfc_action")
+        if (savedAction != null) {
+            selectAction(NfcTagAction.valueOf(savedAction))
+        } else {
+            val actions = NfcTagAction.entries
+            AlertDialog.Builder(this)
+                .setTitle("Choose a tag action")
+                .setItems(actions.map { it.label }.toTypedArray()) { _, index ->
+                    selectAction(actions[index])
+                }
+                .setOnCancelListener { finish() }
+                .show()
+        }
+    }
+
+    private fun selectAction(action: NfcTagAction) {
+        selectedAction = action
+        ndefMessage = createNdefMessage(action.payload(this))
 
         setContent {
             TapBlokTheme {
@@ -85,7 +106,7 @@ class NfcWriteActivity : ComponentActivity() {
                         }
                         Spacer(modifier = Modifier.height(32.dp))
                         Text(
-                            text = "Ready to Write",
+                            text = action.label,
                             style = MaterialTheme.typography.headlineMedium
                         )
                         Spacer(modifier = Modifier.height(12.dp))
@@ -101,6 +122,11 @@ class NfcWriteActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("nfc_action", selectedAction?.name)
     }
 
     override fun onResume() {
@@ -121,8 +147,8 @@ class NfcWriteActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val tag: Tag? = intent.getParcelableExtraCompat<Tag>(NfcAdapter.EXTRA_TAG)
-        if (tag != null && ndefMessage != null) {
-            writeNdefMessageToTag(ndefMessage!!, tag)
+        val message = ndefMessage ?: return
+        if (tag != null && writeNdefMessageToTag(message, tag)) {
             finish()
         }
     }
@@ -133,26 +159,39 @@ class NfcWriteActivity : ComponentActivity() {
         return NdefMessage(arrayOf(mimeRecord))
     }
 
-    private fun writeNdefMessageToTag(message: NdefMessage, tag: Tag) {
-        val ndef = Ndef.get(tag)
-        ndef?.use {
-            try {
-                it.connect()
-                val messageBytes = message.toByteArray()
-                if (it.maxSize < messageBytes.size) {
-                    Toast.makeText(this, "Tag is too small!", Toast.LENGTH_SHORT).show()
-                    return
+    private fun writeNdefMessageToTag(message: NdefMessage, tag: Tag): Boolean {
+        try {
+            val ndef = Ndef.get(tag)
+            if (ndef != null) {
+                ndef.use {
+                    it.connect()
+                    if (!it.isWritable || it.maxSize < message.toByteArray().size) {
+                        Toast.makeText(this, "Tag is read-only or too small.", Toast.LENGTH_SHORT).show()
+                        return false
+                    }
+                    it.writeNdefMessage(message)
                 }
-                if (!it.isWritable) {
-                    Toast.makeText(this, "Tag is read-only!", Toast.LENGTH_SHORT).show()
-                    return
+            } else {
+                val formatable = NdefFormatable.get(tag)
+                if (formatable == null) {
+                    Toast.makeText(this, "This tag cannot be written.", Toast.LENGTH_SHORT).show()
+                    return false
                 }
-                it.writeNdefMessage(message)
-                Toast.makeText(this, "Tag written successfully!", Toast.LENGTH_SHORT).show()
-            } catch (e: IOException) {
-                Log.e("NfcWriteActivity", "Error writing NFC tag", e)
-                Toast.makeText(this, "Failed to write tag.", Toast.LENGTH_SHORT).show()
+                formatable.use {
+                    it.connect()
+                    it.format(message)
+                }
             }
+        } catch (e: IOException) {
+            Log.e("NfcWriteActivity", "Error writing NFC tag", e)
+            Toast.makeText(this, "Failed to write tag. Try scanning again.", Toast.LENGTH_SHORT).show()
+            return false
+        } catch (e: FormatException) {
+            Log.e("NfcWriteActivity", "Invalid NFC tag format", e)
+            Toast.makeText(this, "Failed to format tag.", Toast.LENGTH_SHORT).show()
+            return false
         }
+        Toast.makeText(this, "Tag written successfully!", Toast.LENGTH_SHORT).show()
+        return true
     }
 }
